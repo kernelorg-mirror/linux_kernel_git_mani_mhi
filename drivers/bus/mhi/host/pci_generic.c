@@ -1773,7 +1773,7 @@ static const struct pci_error_handlers mhi_pci_err_handler = {
 	.reset_done = mhi_pci_reset_done,
 };
 
-static int  __maybe_unused mhi_pci_runtime_suspend(struct device *dev)
+static int __mhi_pci_suspend(struct device *dev, bool force)
 {
 	struct pci_dev *pdev = to_pci_dev(dev);
 	struct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);
@@ -1793,11 +1793,14 @@ static int  __maybe_unused mhi_pci_runtime_suspend(struct device *dev)
 		goto pci_suspend; /* Nothing to do at MHI level */
 
 	/* Transition to M3 state */
-	err = mhi_pm_suspend(mhi_cntrl);
+	err = force ? mhi_pm_suspend_force(mhi_cntrl) : mhi_pm_suspend(mhi_cntrl);
 	if (err) {
 		dev_err(&pdev->dev, "failed to suspend device: %d\n", err);
-		clear_bit(MHI_PCI_DEV_SUSPENDED, &mhi_pdev->status);
-		return -EBUSY;
+		/* For system suspend, sleep anyway and recover on resume */
+		if (!force) {
+			clear_bit(MHI_PCI_DEV_SUSPENDED, &mhi_pdev->status);
+			return -EBUSY;
+		}
 	}
 
 pci_suspend:
@@ -1805,6 +1808,11 @@ pci_suspend:
 	pci_wake_from_d3(pdev, true);
 
 	return 0;
+}
+
+static int __maybe_unused mhi_pci_runtime_suspend(struct device *dev)
+{
+	return __mhi_pci_suspend(dev, false);
 }
 
 static int __maybe_unused mhi_pci_runtime_resume(struct device *dev)
@@ -1859,7 +1867,7 @@ err_recovery:
 static int  __maybe_unused mhi_pci_suspend(struct device *dev)
 {
 	pm_runtime_disable(dev);
-	return mhi_pci_runtime_suspend(dev);
+	return __mhi_pci_suspend(dev, true);
 }
 
 static int __maybe_unused mhi_pci_resume(struct device *dev)
